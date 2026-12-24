@@ -12,6 +12,14 @@ Tests the whitehat workflow requested by the owner:
   - HTML client report contains the Remediation / Client Handoff section
 
 Requires PHP CLI: `php` in PATH or JLF_PHP_BIN=/path/to/php.
+
+Note on CVE banner triage: the host PHP binary may already be patched (e.g. >= 8.2.35),
+in which case its real X-Powered-By banner correctly produces cve_verdict=PATCHED.
+Checks that assert cve_verdict=VULNERABLE therefore run against real PHP lab servers
+started with a dedicated auto_prepend_file that sets X-Powered-By: PHP/8.2.34
+(unpatched banner, last release before 8.2.35) - symmetric to patched_router.php.
+All Chain A session-lfi RCE, cleanup, proxy, and consent checks run on the unmodified
+real runtime banner (session-lfi is independent of the CVE patch).
 """
 from __future__ import annotations
 
@@ -48,7 +56,8 @@ LAB_WEB = REPO / "examples" / "session_test_fixtures"
 
 class LabServer:
     def __init__(self, php: str, tmp: Path, label: str, cleanup: int,
-                 router: str | None = None, extra_ini: list[str] | None = None) -> None:
+                 router: str | None = None, extra_ini: list[str] | None = None,
+                 prepend_file: str | None = None) -> None:
         self.label = label
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
@@ -66,6 +75,8 @@ class LabServer:
                "-d", "log_errors=0",
                "-S", f"127.0.0.1:{self.port}",
                "-t", str(LAB_WEB)]
+        if prepend_file:
+            cmd += ["-d", f"auto_prepend_file={prepend_file}"]
         if extra_ini:
             for ini in extra_ini:
                 cmd += ["-d", ini]
@@ -125,17 +136,25 @@ def main() -> int:
     os.environ["JLF_CONFIG_DIR"] = str(tmp_root / "py_config")
     servers: list[LabServer] = []
     try:
+        # Prepend script for deterministic unpatched version banner checks (real PHP executes
+        # all scripts and upload_progress normally; only X-Powered-By banner is fixed).
+        unpat_prepend = tmp_root / "unpatched_banner_prepend.php"
+        unpat_prepend.write_text(
+            "<?php header_remove('X-Powered-By'); header('X-Powered-By: PHP/8.2.34');\n",
+            encoding="ascii")
         la = LabServer(php, tmp_root, "cleanup_off", 0)
         lb = LabServer(php, tmp_root, "cleanup_on", 1)
         lc = LabServer(php, tmp_root, "patched_hdr", 1, router="patched_router.php")
-        servers.extend([la, lb, lc])
+        lu = LabServer(php, tmp_root, "unpatched_banner_a", 0, prepend_file=str(unpat_prepend))
+        lu2 = LabServer(php, tmp_root, "unpatched_banner_b", 1, prepend_file=str(unpat_prepend))
+        servers.extend([la, lb, lc, lu, lu2])
 
-        # 1. Safe scan - no OOM, no PHP code
-        r1 = scan_target(la.url, allow_private=True)
+        # 1. Safe scan - no OOM, no PHP code (against unpatched-banner lab on real PHP)
+        r1 = scan_target(lu.url, allow_private=True)
         check("Safe scan detects unpatched runtime without OOM or PHP code",
               r1["cve_verdict"] == "VULNERABLE" and r1["active_oom"]["tested"] is False
               and r1["max_request_body_bytes"] < 4096 and r1["primitives"]["upload_progress_reachable"] is True,
-              f"verdict={r1['cve_verdict']}, max_body={r1['max_request_body_bytes']}B")
+              f"verdict={r1['cve_verdict']}, version={r1.get('version')}, max_body={r1['max_request_body_bytes']}B")
 
         # 2. Patched version header classified PATCHED
         r2 = scan_target(lc.url, allow_private=True)
@@ -305,7 +324,7 @@ def main() -> int:
 
         # IP:port / bare-input / attack-point auto-discovery live checks
         from jlf_php2shell.scan import scan_batch
-        bare_ip_port = f"127.0.0.1:{la.port}"
+        bare_ip_port = f"127.0.0.1:{lu.port}"
         rs_ip = scan_target(bare_ip_port, allow_private=True, timeout=10, discovery=True)
         surf_ip = rs_ip.get("attack_surface") or {}
         check("CLI/library bare IP:port input auto-uses HTTP and discovers real LFI templates + endpoints",
@@ -338,7 +357,7 @@ def main() -> int:
               f"upload_endpoint={c_ns.get('upload_endpoint')}, proof_match={c_ns['rce_confirmed']}")
 
         # Mixed bulk list: bare IP:port + full URL + bare IP:port in order, parallel
-        bulk = scan_batch([bare_ip_port, lc.url, f"127.0.0.1:{lb.port}"], threads=3,
+        bulk = scan_batch([bare_ip_port, lc.url, f"127.0.0.1:{lu2.port}"], threads=3,
                           allow_private=True, timeout=8, discovery=False)
         check("Bulk mixed-format list (bare IP:port + URL + IP:port) scans in parallel and keeps order",
               len(bulk) == 3 and bulk[0]["cve_verdict"] == "VULNERABLE"

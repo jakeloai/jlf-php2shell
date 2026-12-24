@@ -8,7 +8,9 @@ available on the machine:
   - PHP built-in server (cli-server) - optional baseline
 
 For EACH SAPI it launches 4 isolated test configurations:
-  A) Exploitable conditions: upload_progress=On, cleanup=Off, LFI page present
+  A) Exploitable conditions: upload_progress=On, cleanup=Off, LFI page present, plus
+     a fixed unpatched version banner (X-Powered-By: PHP/8.2.34 via auto_prepend_file)
+     so CVE banner triage is deterministic on hosts whose PHP binary is already patched
   B) PHP default cleanup=On: NOT exploitable via Chain A (must report NOT_CONFIRMED)
   C) upload_progress=Off: session upload primitive disabled (must report NOT_CONFIRMED)
   D) Simulated patched version banner (X-Powered-By: PHP/8.2.35, expose_php=Off):
@@ -275,6 +277,12 @@ def launch_sapi_stack(sapi: str, root_dir: Path) -> tuple[list[Site], list, Path
         "<?php header('X-Powered-By: PHP/8.2.35'); session_start(); echo 'PATCHED SITE OK';",
         encoding="ascii")
 
+    # Outside all webroots so it is never served directly; runs before each PHP script on A.
+    unpat_prepend = root_dir / "unpatched_banner_prepend.php"
+    unpat_prepend.write_text(
+        "<?php header_remove('X-Powered-By'); header('X-Powered-By: PHP/8.2.34');\n",
+        encoding="ascii")
+
     specs = [
         ("A_exploitable", web_root, 1, 0, False),   # cleanup Off
         ("B_cleanup_on", web_root, 1, 1, False),    # cleanup On (PHP default)
@@ -308,6 +316,8 @@ def launch_sapi_stack(sapi: str, root_dir: Path) -> tuple[list[Site], list, Path
             pool_name = name.lower()
             ug_lines = (f"user = {pwd.getpwuid(os.getuid()).pw_name}\n"
                         f"group = {pwd.getpwgrp(os.getgid()).gr_name}\n") if os.getuid() == 0 else ""
+            prepend_fpm = (f"php_admin_value[auto_prepend_file] = {unpat_prepend}\n"
+                           if name == "A_exploitable" else "")
             blocks.append(f"""
 [{pool_name}]
 {ug_lines}listen = 127.0.0.1:{fcgi_p}
@@ -320,7 +330,7 @@ php_admin_flag[session.upload_progress.cleanup] = {'1' if cl else '0'}
 php_admin_flag[expose_php] = {'0' if exp_off else '1'}
 php_admin_value[display_errors] = 1
 php_admin_value[error_reporting] = 32767
-""")
+{prepend_fpm}""")
             bridge = FCGIBridge(("127.0.0.1", s.http_port), docroot, fcgi_p, cgi_fcgi)
             t = threading.Thread(target=bridge.serve_forever, daemon=True)
             t.start()
@@ -349,6 +359,8 @@ php_admin_value[error_reporting] = 32767
             s.sess_dir.mkdir(parents=True)
             sdir_root = root_dir / f"apache_{name}"
             sdir_root.mkdir(parents=True, exist_ok=True)
+            prepend_apache = (f'  php_admin_value auto_prepend_file "{unpat_prepend}"\n'
+                              if name == "A_exploitable" else "")
             aconf = f"""
 ServerRoot "{BIN_ROOT}"
 DefaultRuntimeDir "{sdir_root}"
@@ -382,7 +394,7 @@ DocumentRoot "{docroot}"
   php_admin_flag session.upload_progress.cleanup {'on' if cl else 'off'}
   php_admin_flag expose_php {'off' if exp_off else 'on'}
   php_admin_value display_errors 1
-</IfModule>
+{prepend_apache}</IfModule>
 """
             cf = sdir_root / "httpd.conf"
             cf.write_text(aconf, encoding="ascii")
@@ -402,7 +414,10 @@ DocumentRoot "{docroot}"
         for name, docroot, up, cl, exp_off in specs:
             s = Site(name, _free_port(), root_dir / f"sess_{name}", sapi)
             s.sess_dir.mkdir(parents=True)
-            args = [php_cli,
+            args = [php_cli]
+            if name == "A_exploitable":
+                args += ["-d", f"auto_prepend_file={unpat_prepend}"]
+            args += [
                     "-d", f"session.save_path={s.sess_dir}",
                     "-d", f"session.upload_progress.enabled={'1' if up else '0'}",
                     "-d", f"session.upload_progress.cleanup={'1' if cl else '0'}",
