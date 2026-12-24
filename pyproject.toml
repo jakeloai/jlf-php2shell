@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jlf-php2shell"
+version = "0.2.2"
+description = "Pre-auth RCE toolkit for PHP2Shell (CVE-2026-109618 / CVE-2026-109619) on Apache mod_php: OOM UAF infoleak and command execution on stock PHP settings, with verified output and cleanup."
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+authors = [{name = "Jake / jakelo.ai"}]
+dependencies = []
+
+[project.scripts]
+jlf-php2shell = "jlf_php2shell.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["jlf_php2shell*"]

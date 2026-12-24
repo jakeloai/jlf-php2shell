@@ -1,0 +1,10 @@
+{
+  "note": "Client engagement #JLF-2026-XXX - written authorization scope",
+  "allow_private": false,
+  "allow": [
+    "client-example.com",
+    "*.client-example.com",
+    "203.0.113.10",
+    "198.51.100.0/28"
+  ]
+}

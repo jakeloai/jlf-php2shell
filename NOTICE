@@ -1,0 +1,67 @@
+jlf-php2shell - Attribution and Research Credits
+
+Brand slogan:
+  "AI Found It. AI Proves It. AI Helps Close It."
+  "From AI-assisted discovery to verified proof and client-ready remediation."
+  Original slogan of jlf-php2shell (Jake / jakelo.ai), celebrating the AI-assisted
+  discovery of PHP2Shell and closing the loop with verified defense and remediation.
+
+Framework design, startup disclaimer flow, transport, reporting, offsets extractor,
+clean-room chain implementations, and built-in OOB collector: Jake / jakelo.ai
+(MIT License, see LICENSE).
+
+Public research and techniques referenced (not invented by jlf-php2shell):
+- PHP Group security advisories GHSA-w8hw-w9fx-j79w (CVE-2026-109618) and
+  GHSA-6wmf-4rv5-p3rp (CVE-2026-109619); fixed upstream branches:
+  8.2.35, 8.3.36, 8.4.27, 8.5.12 (released October 21, 2026). Upstream fix commit
+  01a40e89fb ("Avoid state corruption via bailout").
+- Public cross-request OOM / Set-Cookie info-leak / destructor zif_system chain
+  (phases commonly labeled A1/B1/A2/B2, prefork partial-body holder pinning, and
+  fake zend_array/zend_reference carrier layout) popularized by 9bie's public
+  research repository (https://github.com/9bie/php2shell-bypass-aslr-exp) and
+  corroborated by public technical write-ups (e.g., EQSTLab analysis of mod_php
+  OOM leak defeating ASLR via Set-Cookie leading to zif_system).
+  IMPORTANT LICENSING / PROVENANCE NOTE: the 9bie reference repository did not
+  carry an explicit open-source license at the time of review. Therefore NO
+  upstream source code is vendored or fetched at runtime in jlf-php2shell.
+  `jlf_php2shell/chains/modphp_oom.py` is an original clean-room MIT implementation
+  written from protocol facts and public struct layouts, verified live against
+  real official php:8.4.26-apache binaries in an isolated test environment.
+  Public chain concepts and research credit belong to their respective authors.
+- PHP2Shell AI-assisted discovery background and primary sources:
+  - Wiz Research ("PHP2Shell: AI uncovers critical RCE vulnerabilities affecting
+    70% of the Internet", Oct 21, 2026): https://www.wiz.io/blog/php2shell-php-rce
+    Wiz reports discovering the first flaw on Aug 19, 2026 using Wiz Atlas,
+    Gemini 4 Argon, and GPT-5.6 Sol, with researchers Sagi Tzadik, Shir Tamari,
+    Nir Ohfeld, and Tomer Schwartz.
+  - OpenAI ("Patch the Planet: global response coordination as agents uncover
+    critical vulnerabilities", Oct 21, 2026):
+    https://openai.com/index/coordinated-disclosure-of-critical-vulnerabilities/
+    OpenAI reports Calif (Ryan A. / Ryan Austin) identified a critical flaw using
+    GPT-5.6 Sol under Patch the Planet.
+  - PHP Foundation ("Today's PHP Security Release, and How We're Strengthening
+    PHP Security", Oct 21, 2026):
+    https://thephp.foundation/blog/2026/10/21/todays-php-security-release-and-how-were-strengthening-php-security/
+    Credits Calif (Ryan A.), Wiz, OpenAI Codex Security (Amy Burnett), OSTIF,
+    and Quarkslab; human researchers made every call and shipped the patches.
+  - Official research and disclosure site: https://www.php2shell.com/
+- Non-affiliation: jlf-php2shell is an independent open-source toolkit and is
+  not affiliated with, sponsored by, or endorsed by PHP Group, the PHP Foundation,
+  Wiz, OpenAI, Google, Calif, 9bie, EQSTLab, or php2shell.com.
+- Verification target binary (for authorized testing reference):
+  Official Docker Hub image php:8.4.26-apache from Docker Official Images
+  (https://hub.docker.com/_/php). Apache, Docker, and PHP are trademarks of their
+  respective owners. No Docker image layer or PHP binary is bundled in this repo.
+- Qi Deng (@ikow / ikow/php2shell-poc, MIT License, Copyright (c) 2026 Qi Deng):
+  public research on upload_progress primitive probing and POST-body session
+  fixation observation. Concepts reviewed under MIT terms; jlf-php2shell uses
+  its own HTTP transport and deliberately stricter verdict logic (upload_progress
+  reachability alone does NOT imply vulnerable when PHP version is hidden, and
+  chains are never listed as applicable without verified prerequisites).
+- Classic session.upload_progress filename session-poisoning combined with LFI
+  (`session-lfi` chain, also used for `confirm` nonce proof) is long-standing PHP
+  session behavior and is NOT specific to CVE-2026-109618/619 and NOT the default
+  exploit chain. Whether it works depends on session.upload_progress.cleanup,
+  session save_path, and an application LFI sink - independent of the CVE fix floor.
+
+Unmodified MIT license text for attribution reference: THIRD_PARTY_NOTICES.md.

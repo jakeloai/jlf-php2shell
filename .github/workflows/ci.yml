@@ -1,0 +1,62 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run offline unit tests
+        run: python -m unittest discover -s tests -v
+
+  live-php-verification:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.2"
+          coverage: none
+      - name: Install optional Apache mod_php and FastCGI client for cross-SAPI matrix
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libapache2-mod-php libfcgi-bin || true
+      - name: Verify CLI help is rich and pure ASCII
+        run: |
+          python -m jlf_php2shell --help > /tmp/jlf_help.txt
+          python -m jlf_php2shell exploit --help >> /tmp/jlf_help.txt
+          cat /tmp/jlf_help.txt
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Run live PHP built-in server end-to-end suite
+        run: python scripts/verify_session_lfi.py
+      - name: Run cross-SAPI verification (all available real PHP SAPIs)
+        run: python scripts/cross_sapi_verify.py
+      - name: Real PHP2Shell modphp-oom RCE against official php:8.4.26-apache container (Docker)
+        run: |
+          # Official php:*-apache images have an EMPTY /var/www/html, so create index.php and mount the whole docroot
+          mkdir -p /tmp/jlf-p2s-web/out
+          printf '<?php echo "OK\n"; ?>\n' > /tmp/jlf-p2s-web/index.php
+          chmod 777 /tmp/jlf-p2s-web/out
+          docker run -d --name jlf-p2s-ci -p 127.0.0.1:18126:80 \
+            -v /tmp/jlf-p2s-web:/var/www/html:rw \
+            php@sha256:60111400ff77bdc44fa79b4f072afe49a42abba71e0846ad496be4761dc9c11a \
+            /bin/sh -c 'cp /usr/local/etc/php/php.ini-production /usr/local/etc/php/php.ini && exec apache2-foreground'
+          sleep 5
+          python scripts/verify_modphp_rce.py --url http://127.0.0.1:18126/index.php --allow-private \
+            --workers 150 --proof-mode web --web-dir /var/www/html/out \
+            --fetch-base http://127.0.0.1:18126/out
